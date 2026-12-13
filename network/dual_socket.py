@@ -38,6 +38,7 @@ def parse_endpoint(endpoint_str: str) -> PeerEndpoint:
 
 
 class DualStackUDP:
+    BROADCAST_ADDR_V4 = "255.255.255.255"
     MULTICAST_GROUP_V6 = "ff02::1"
 
     def __init__(self, bind_port: int = 50000) -> None:
@@ -75,7 +76,7 @@ class DualStackUDP:
 
     def _get_ipv4_broadcast_targets(self) -> set[str]:
         """計算本機所有作用中網卡的 IPv4 定向廣播位址"""
-        targets = {"255.255.255.255"}
+        targets = {self.BROADCAST_ADDR_V4}
         stats = psutil.net_if_stats()
         for if_name, addrs in psutil.net_if_addrs().items():
             if if_name in stats and not stats[if_name].isup:
