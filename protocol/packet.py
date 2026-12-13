@@ -16,6 +16,7 @@ class PacketType(IntEnum):
     ACK = 0x05             # 可靠傳輸確認回執
     HEARTBEAT = 0x06       # 連線保活心跳
     LEAVE = 0x07           # 成員主動離開通知
+    KEY_ROTATE = 0x08      # 群組成員變動之金鑰輪換通知
 
 
 class PacketParseError(ValueError):

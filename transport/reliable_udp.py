@@ -77,6 +77,23 @@ class ReliableTransport:
             return
         self.net.send_unicast(raw, endpoint)
 
+    def allocate_seq(self, target_id: bytes) -> int:
+        """預先配發點對點序號，供上層組裝標頭並計算 AEAD AAD"""
+        return self._next_seq(target_id)
+
+    def send_prepared_packet(self, target_id: bytes, endpoint: PeerEndpoint, pkt: Packet) -> None:
+        """發送已填妥序號與加密酬載的封包，並納入超時重傳佇列"""
+        raw = pkt.pack()
+        self._raw_send(raw, endpoint)
+        self._in_flight[(target_id, pkt.seq_num)] = _InFlightPacket(
+            target_id=target_id,
+            endpoint=endpoint,
+            packet=pkt,
+            raw_bytes=raw,
+            sent_at=time.monotonic(),
+            rto=self.initial_rto,
+        )
+
     def send_reliable(
         self,
         target_id: bytes,
@@ -120,7 +137,7 @@ class ReliableTransport:
             self._in_flight.pop((pkt.sender_id, pkt.seq_num), None)
             return False
 
-        if pkt.packet_type in (PacketType.HANDSHAKE, PacketType.DATA_MSG, PacketType.LEAVE):
+        if pkt.packet_type in (PacketType.HANDSHAKE, PacketType.DATA_MSG, PacketType.LEAVE, PacketType.KEY_ROTATE):
             win = self._rx_windows.setdefault(pkt.sender_id, ReceiveWindow())
             should_ack, is_new = win.evaluate(pkt.seq_num)
             if should_ack:
