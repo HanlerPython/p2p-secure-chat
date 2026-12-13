@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+import ipaddress
+import json
 import time
 from network.dual_socket import PeerEndpoint
 from protocol.packet import Packet, PacketType
@@ -136,3 +138,49 @@ class RoomManager:
                 payload=ciphertext,
             )
             self.transport.send_prepared_packet(session.node_id, session.endpoint, rotate_pkt)
+
+    def build_peer_exchange_payload(self, target_peer_id: bytes, room_id: str) -> bytes | None:
+        """打包除目標節點外的其餘已認證成員端點清單，無可分享節點時回傳 None"""
+        peer_list: list[dict[str, str]] = []
+        for pid, session in self.peers.items():
+            if pid == target_peer_id or not self.identity.is_authenticated(pid):
+                continue
+            try:
+                ip_obj = ipaddress.ip_address(session.endpoint.ip)
+                if ip_obj.is_link_local:
+                    continue
+            except ValueError:
+                continue
+
+            peer_list.append(
+                {
+                    "id": pid.hex(),
+                    "name": session.name,
+                    "endpoint": session.endpoint.display(),
+                }
+            )
+
+        if not peer_list:
+            return None
+
+        data = {"room": room_id, "peers": peer_list}
+        return json.dumps(data).encode("utf-8")
+
+    def send_peer_exchange(self, room_id: str, target_peer_id: bytes | None = None) -> None:
+        """透過可靠傳輸向指定新成員或全體已認證成員發送已知節點清單"""
+        targets = (
+            [self.peers[target_peer_id]]
+            if target_peer_id is not None and target_peer_id in self.peers
+            else list(self.peers.values())
+        )
+        for session in targets:
+            if not self.identity.is_authenticated(session.node_id):
+                continue
+            payload = self.build_peer_exchange_payload(session.node_id, room_id)
+            if payload is not None:
+                self.transport.send_reliable(
+                    target_id=session.node_id,
+                    endpoint=session.endpoint,
+                    packet_type=PacketType.PEER_EXCHANGE,
+                    payload=payload,
+                )

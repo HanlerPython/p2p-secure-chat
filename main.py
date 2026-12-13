@@ -13,6 +13,8 @@ from transport.reliable_udp import ReliableTransport
 from ui.cli import TerminalUI
 
 ENCRYPTED_CHUNK_LIMIT = 1060  # 預留 8B 棘輪索引 + 16B GCM Tag，總長不超過 1100B
+MAX_MESSAGE_CHARS = 4000      # 單次發送最大字元數
+MAX_MESSAGE_BYTES = 12000     # 單次發送最大 UTF-8 位元組數（最多 12 個分塊）
 
 
 class P2PChatNode:
@@ -36,6 +38,7 @@ class P2PChatNode:
         )
         self.ui = TerminalUI()
         self.msg_id_counter = 0
+        self._pex_last_attempt: dict[bytes, float] = {}
         self.running = True
 
     def _next_msg_id(self) -> int:
@@ -66,6 +69,14 @@ class P2PChatNode:
             )
 
     def _broadcast_encrypted_message(self, text: str, corrupt_first_byte: bool = False) -> None:
+        if len(text) > MAX_MESSAGE_CHARS:
+            self.ui.print_warning(f"訊息超過 {MAX_MESSAGE_CHARS} 字元上限（目前 {len(text)} 字），已取消發送。")
+            return
+
+        raw_text = text.encode("utf-8")
+        if len(raw_text) > MAX_MESSAGE_BYTES:
+            self.ui.print_warning(f"訊息編碼後超過 {MAX_MESSAGE_BYTES} Bytes 上限，已取消發送。")
+            return
         authed_sessions = [
             session
             for pid, session in self.room.peers.items()
@@ -80,29 +91,33 @@ class P2PChatNode:
         total_chunks = len(chunks)
         msg_id = self._next_msg_id()
 
-        for session in authed_sessions:
-            for idx, chunk_data in enumerate(chunks):
-                base_pkt = Packet(
+        for idx, chunk_data in enumerate(chunks):
+            base_pkt = Packet(
+                packet_type=PacketType.DATA_MSG,
+                sender_id=self.node_id,
+                msg_id=msg_id,
+                chunk_index=idx,
+                total_chunks=total_chunks,
+            )
+            self.cipher.encrypt_packet(base_pkt, chunk_data)
+
+            if corrupt_first_byte and idx == 0:
+                tampered = bytearray(base_pkt.payload)
+                tampered[-1] ^= 0xFF
+                base_pkt.payload = bytes(tampered)
+
+            for session in authed_sessions:
+                peer_pkt = Packet(
                     packet_type=PacketType.DATA_MSG,
                     sender_id=self.node_id,
+                    seq_num=self.transport.allocate_seq(session.node_id),
                     msg_id=msg_id,
                     chunk_index=idx,
                     total_chunks=total_chunks,
+                    nonce=base_pkt.nonce,
+                    payload=base_pkt.payload,
                 )
-                self.cipher.encrypt_packet(base_pkt, chunk_data)
-
-                for session in authed_sessions:
-                    peer_pkt = Packet(
-                        packet_type=PacketType.DATA_MSG,
-                        sender_id=self.node_id,
-                        seq_num=self.transport.allocate_seq(session.node_id),
-                        msg_id=msg_id,
-                        chunk_index=idx,
-                        total_chunks=total_chunks,
-                        nonce=base_pkt.nonce,
-                        payload=base_pkt.payload,
-                    )
-                    self.transport.send_prepared_packet(session.node_id, session.endpoint, peer_pkt)
+                self.transport.send_prepared_packet(session.node_id, session.endpoint, peer_pkt)
 
     def _handle_packet(self, raw: bytes, src: PeerEndpoint) -> None:
         try:
@@ -158,6 +173,7 @@ class P2PChatNode:
                     self.ui.print_security(
                         f"已完成雙向認證與 X25519 金鑰交換: {peer_name} (Epoch={p_epoch})"
                     )
+                    self.room.send_peer_exchange(self.room_id)
 
                 if reply_payload is not None:
                     self.transport.send_reliable(
@@ -168,6 +184,39 @@ class P2PChatNode:
                     )
             except HandshakeError as exc:
                 self.ui.print_warning(f"握手驗證拒絕來自 {src.display()}: {exc}")
+
+        elif pkt.packet_type == PacketType.PEER_EXCHANGE:
+            if not self.identity.is_authenticated(pkt.sender_id):
+                return
+            try:
+                data = json.loads(pkt.payload.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return
+
+            if data.get("room") != self.room_id or not isinstance(data.get("peers"), list):
+                return
+
+            now = time.monotonic()
+            for item in data["peers"]:
+                try:
+                    cand_id = bytes.fromhex(str(item["id"]))
+                    cand_name = str(item.get("name", "Unknown"))
+                    cand_ep = parse_endpoint(str(item["endpoint"]))
+                except (KeyError, ValueError):
+                    continue
+
+                if len(cand_id) != 16 or cand_id == self.node_id:
+                    continue
+                if cand_id in self.room.peers:
+                    continue
+                if (now - self._pex_last_attempt.get(cand_id, 0.0)) < 5.0:
+                    continue
+
+                self._pex_last_attempt[cand_id] = now
+                self.ui.print_system(
+                    f"透過節點交換發現成員 {cand_name} ({cand_id.hex()[:8]}) @ {cand_ep.display()}，發起自動直連..."
+                )
+                self._send_discover(target=cand_ep)
 
         elif pkt.packet_type == PacketType.KEY_ROTATE:
             if not self.identity.is_authenticated(pkt.sender_id):

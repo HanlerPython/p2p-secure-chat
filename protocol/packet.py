@@ -17,6 +17,7 @@ class PacketType(IntEnum):
     HEARTBEAT = 0x06       # 連線保活心跳
     LEAVE = 0x07           # 成員主動離開通知
     KEY_ROTATE = 0x08      # 群組成員變動之金鑰輪換通知
+    PEER_EXCHANGE = 0x09   # 已知成員端點清單交換（PEX）
 
 
 class PacketParseError(ValueError):
