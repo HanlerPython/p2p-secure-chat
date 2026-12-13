@@ -41,7 +41,7 @@ def _build_header_aad(pkt: Packet) -> bytes:
         pkt.version,
         int(pkt.packet_type),
         pkt.sender_id,
-        pkt.seq_num,
+        0, # 不將seq_num納入AAD
         pkt.msg_id,
         pkt.chunk_index,
         pkt.total_chunks,
