@@ -137,7 +137,13 @@ class ReliableTransport:
             self._in_flight.pop((pkt.sender_id, pkt.seq_num), None)
             return False
 
-        if pkt.packet_type in (PacketType.HANDSHAKE, PacketType.DATA_MSG, PacketType.LEAVE, PacketType.KEY_ROTATE):
+        if pkt.packet_type in (
+            PacketType.HANDSHAKE,
+            PacketType.DATA_MSG,
+            PacketType.LEAVE,
+            PacketType.KEY_ROTATE,
+            PacketType.PEER_EXCHANGE
+            ):
             win = self._rx_windows.setdefault(pkt.sender_id, ReceiveWindow())
             should_ack, is_new = win.evaluate(pkt.seq_num)
             if should_ack:
