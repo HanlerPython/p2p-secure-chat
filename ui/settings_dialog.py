@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.theme import current_theme, get_palette, theme_changed_signal
+
 
 class SettingsDialog(QDialog):
     """個人設定對話框：設定顯示暱稱與頭像圖片路徑。"""
@@ -21,43 +23,69 @@ class SettingsDialog(QDialog):
         self,
         current_name: str,
         current_avatar: str = "",
+        current_theme: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("個人設定")
         self.setMinimumWidth(420)
         self._init_ui(current_name, current_avatar)
+        self.apply_theme(current_theme or globals()["current_theme"]())
+        theme_changed_signal().connect(self.apply_theme)
 
+    def apply_theme(self, theme_name: str) -> None:
+        p = get_palette(theme_name)
         self.setStyleSheet(
-            """
-            QDialog {
-                background-color: #FFFFFF;
-                color: #0F172A;
-            }
-            QLabel {
-                color: #0F172A;
+            f"""
+            QDialog {{
+                background-color: {p["bg_elevated"]};
+                color: {p["text_primary"]};
+            }}
+            QLabel {{
+                color: {p["text_primary"]};
                 background-color: transparent;
-            }
-            QLineEdit {
-                background-color: #FFFFFF;
-                color: #0F172A;
-                border: 1px solid #CBD5E1;
+            }}
+            QLineEdit {{
+                background-color: {p["bg_app"]};
+                color: {p["text_primary"]};
+                border: 1px solid {p["border"]};
                 border-radius: 6px;
                 padding: 6px 8px;
-            }
-            QLineEdit:focus {
-                border: 1px solid #2563EB;
-            }
-            QPushButton {
-                background-color: #F1F5F9;
-                color: #0F172A;
-                border: 1px solid #CBD5E1;
+            }}
+            QLineEdit:focus {{
+                border: 1px solid {p["accent"]};
+            }}
+            QPushButton {{
+                background-color: {p["bg_hover"]};
+                color: {p["text_primary"]};
+                border: 1px solid {p["border"]};
                 border-radius: 6px;
                 padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #E2E8F0;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {p["border"]};
+            }}
+            """
+        )
+        self._title_label.setStyleSheet(
+            f"font-size: 16px; font-weight: 700; color: {p['text_primary']}; background-color: transparent;"
+        )
+        self._hint_label.setStyleSheet(
+            f"color: {p['text_muted']}; font-size: 12px; background-color: transparent;"
+        )
+        self._save_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: {p["accent"]};
+                color: #FFFFFF;
+                border: none;
+                border-radius: 6px;
+                padding: 6px 16px;
+                font-weight: 600;
+            }}
+            QPushButton:hover {{
+                background-color: {p["accent_hover"]};
+            }}
             """
         )
 
@@ -66,9 +94,8 @@ class SettingsDialog(QDialog):
         root_layout.setContentsMargins(18, 16, 18, 16)
         root_layout.setSpacing(14)
 
-        title_label = QLabel("個人設定")
-        title_label.setStyleSheet("font-size: 16px; font-weight: 700; color: #0F172A;")
-        root_layout.addWidget(title_label)
+        self._title_label = QLabel("個人設定")
+        root_layout.addWidget(self._title_label)
 
         form_layout = QFormLayout()
         form_layout.setSpacing(10)
@@ -93,10 +120,11 @@ class SettingsDialog(QDialog):
         form_layout.addRow("頭像圖檔：", avatar_row)
         root_layout.addLayout(form_layout)
 
-        hint_label = QLabel("提示：暱稱留空時會保留原本名稱；頭像支援 PNG、JPG、JPEG、WEBP。")
-        hint_label.setStyleSheet("color: #64748B; font-size: 12px;")
-        hint_label.setWordWrap(True)
-        root_layout.addWidget(hint_label)
+        self._hint_label = QLabel(
+            "提示：暱稱留空時會保留原本名稱；頭像支援 PNG、JPG、JPEG、WEBP。"
+        )
+        self._hint_label.setWordWrap(True)
+        root_layout.addWidget(self._hint_label)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
@@ -105,25 +133,10 @@ class SettingsDialog(QDialog):
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(cancel_btn)
 
-        save_btn = QPushButton("儲存")
-        save_btn.setDefault(True)
-        save_btn.setStyleSheet(
-            """
-            QPushButton {
-                background-color: #2563EB;
-                color: #FFFFFF;
-                border: none;
-                border-radius: 6px;
-                padding: 6px 16px;
-                font-weight: 600;
-            }
-            QPushButton:hover {
-                background-color: #1D4ED8;
-            }
-            """
-        )
-        save_btn.clicked.connect(self.accept)
-        btn_row.addWidget(save_btn)
+        self._save_btn = QPushButton("儲存")
+        self._save_btn.setDefault(True)
+        self._save_btn.clicked.connect(self.accept)
+        btn_row.addWidget(self._save_btn)
 
         root_layout.addLayout(btn_row)
 
