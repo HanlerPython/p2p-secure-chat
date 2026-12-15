@@ -19,10 +19,26 @@ from ui.widgets.avatar_label import AvatarLabel, DEFAULT_AVATAR_PATH
 class SettingsDialog(QDialog):
     """聊天室內的個人設定彈窗：允許在不中斷連線的情況下修改暱稱與頭像。"""
 
-    def __init__(self, current_config: dict, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self._config = dict(current_config)
-        self._avatar_path: Optional[str] = self._config.get("avatar_path")
+    def __init__(
+        self,
+        current_config: dict | str,
+        current_avatar: str = "",
+        current_theme: Optional[str] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        # 相容成員 C 傳入 (current_name, current_avatar, ...) 與成員 B 傳入 (current_config_dict, parent)
+        if isinstance(current_config, dict):
+            actual_parent = current_avatar if isinstance(current_avatar, QWidget) else parent
+            super().__init__(actual_parent)
+            self._config = dict(current_config)
+        else:
+            super().__init__(parent)
+            self._config = {
+                "nickname": current_config,
+                "avatar_path": current_avatar or None,
+            }
+
+        self._avatar_path: Optional[str] = self._config.get("avatar_path") or None
 
         self.setWindowTitle("個人設定")
         self.setFixedWidth(380)
@@ -69,12 +85,12 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.avatar_widget, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addLayout(avatar_btn_row)
 
-        # 表單區（連線中的房間與 Port 僅供檢視，暱稱可即時修改）
+        # 表單區
         form = QFormLayout()
         form.setSpacing(12)
 
         self.nickname_input = QLineEdit(current_name)
-        self.nickname_input.setMaxLength(24)
+        self.nickname_input.setMaxLength(32)
         self.nickname_input.setPlaceholderText("請輸入顯示暱稱")
         self.nickname_input.textChanged.connect(self._on_nickname_changed)
 
@@ -222,4 +238,12 @@ class SettingsDialog(QDialog):
         self.accept()
 
     def get_updated_config(self) -> dict:
+        """供成員 B 的 MainWindow 取得更新後的設定字典。"""
         return dict(self._config)
+
+    def get_settings(self) -> tuple[str, str]:
+        """相容成員 C 的 ChatView 呼叫介面：(nickname, avatar_path)。"""
+        return (
+            self._config.get("nickname", ""),
+            self._config.get("avatar_path") or "",
+        )
