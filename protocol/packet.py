@@ -18,6 +18,8 @@ class PacketType(IntEnum):
     LEAVE = 0x07           # 成員主動離開通知
     KEY_ROTATE = 0x08      # 群組成員變動之金鑰輪換通知
     PEER_EXCHANGE = 0x09   # 已知成員端點清單交換（PEX）
+    IMAGE_CHUNK = 0x10
+    IMAGE_ACK = 0x11
 
 
 class PacketParseError(ValueError):

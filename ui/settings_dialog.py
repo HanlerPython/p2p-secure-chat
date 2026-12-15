@@ -13,6 +13,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.theme import (
+    current_theme as get_current_theme,
+    get_palette,
+    theme_changed_signal,
+)
 from ui.widgets.avatar_label import AvatarLabel, DEFAULT_AVATAR_PATH
 
 
@@ -45,7 +50,9 @@ class SettingsDialog(QDialog):
         self.setModal(True)
 
         self._init_ui()
-        self._apply_styles()
+        resolved_theme = current_theme if current_theme is not None else get_current_theme()
+        self.apply_theme(resolved_theme)
+        theme_changed_signal().connect(self.apply_theme)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -131,75 +138,77 @@ class SettingsDialog(QDialog):
         action_row.addWidget(self.save_btn)
         layout.addLayout(action_row)
 
-    def _apply_styles(self) -> None:
+    def apply_theme(self, theme_name: str) -> None:
+        p = get_palette(theme_name)
         self.setStyleSheet(
-            """
-            SettingsDialog {
-                background-color: #1E1E2E;
+            f"""
+            SettingsDialog {{
+                background-color: {p["bg_elevated"]};
                 font-family: "Microsoft JhengHei", sans-serif;
-            }
-            QLabel {
-                color: #CDD6F4;
+            }}
+            QLabel {{
+                color: {p["text_secondary"]};
+                background-color: transparent;
                 font-size: 13px;
-            }
-            QLabel#dialogTitle {
-                color: #FFFFFF;
+            }}
+            QLabel#dialogTitle {{
+                color: {p["text_primary"]};
                 font-size: 18px;
                 font-weight: bold;
-            }
-            QLabel#readonlyValue {
-                color: #A6ADC8;
+            }}
+            QLabel#readonlyValue {{
+                color: {p["text_muted"]};
                 padding: 4px 0;
-            }
-            QLabel#errorLabel {
-                color: #F38BA8;
+            }}
+            QLabel#errorLabel {{
+                color: {p["error_text"]};
                 font-size: 12px;
-            }
-            QLineEdit {
-                background-color: #11111B;
-                color: #CDD6F4;
-                border: 1px solid #313244;
+            }}
+            QLineEdit {{
+                background-color: {p["bg_app"]};
+                color: {p["text_primary"]};
+                border: 1px solid {p["border"]};
                 border-radius: 8px;
                 padding: 7px 10px;
                 font-size: 13px;
-            }
-            QLineEdit:focus {
-                border: 1px solid #89B4FA;
-            }
-            QPushButton#primaryBtn {
-                background-color: #89B4FA;
-                color: #11111B;
+            }}
+            QLineEdit:focus {{
+                border: 1px solid {p["accent"]};
+            }}
+            QPushButton#primaryBtn {{
+                background-color: {p["accent"]};
+                color: #FFFFFF;
                 border: none;
                 border-radius: 8px;
                 font-size: 13px;
                 font-weight: bold;
-            }
-            QPushButton#primaryBtn:hover {
-                background-color: #B4BEFE;
-            }
-            QPushButton#secondaryBtn {
-                background-color: #313244;
-                color: #CDD6F4;
-                border: none;
+            }}
+            QPushButton#primaryBtn:hover {{
+                background-color: {p["accent_hover"]};
+            }}
+            QPushButton#secondaryBtn {{
+                background-color: {p["bg_hover"]};
+                color: {p["text_primary"]};
+                border: 1px solid {p["border"]};
                 border-radius: 6px;
                 padding: 5px 12px;
                 font-size: 12px;
-            }
-            QPushButton#secondaryBtn:hover {
-                background-color: #45475A;
-            }
-            QPushButton#ghostBtn {
+            }}
+            QPushButton#secondaryBtn:hover {{
+                background-color: {p["border_subtle"]};
+            }}
+            QPushButton#ghostBtn {{
                 background-color: transparent;
-                color: #A6ADC8;
-                border: 1px solid #313244;
+                color: {p["text_muted"]};
+                border: 1px solid {p["border"]};
                 border-radius: 6px;
                 padding: 5px 12px;
                 font-size: 12px;
-            }
-            QPushButton#ghostBtn:hover {
-                color: #CDD6F4;
-                border-color: #45475A;
-            }
+            }}
+            QPushButton#ghostBtn:hover {{
+                color: {p["text_primary"]};
+                background-color: {p["bg_hover"]};
+            }}
             """
         )
 
