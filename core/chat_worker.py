@@ -100,6 +100,7 @@ class _WorkerUI(TerminalUI):
         node,
         avatar_path_holder: dict[str, str],
         sync_profile_cb: Callable[[bool, bool], None],
+        send_text_cb: Callable[[str], None],
         send_image_cb: Callable[[str], None],
     ) -> None:
         super().__init__()
@@ -107,6 +108,7 @@ class _WorkerUI(TerminalUI):
         self._node = node
         self._avatar_path_holder = avatar_path_holder
         self._sync_profile_cb = sync_profile_cb
+        self._send_text_cb = send_text_cb
         self._send_image_cb = send_image_cb
 
     def start(self) -> None:
@@ -125,7 +127,8 @@ class _WorkerUI(TerminalUI):
             except queue.Empty:
                 break
             if kind == "send":
-                commands.append(str(payload))
+                # 直接走加密廣播通道，不經 CLI 指令解析，因此輸入 / 開頭也會當作純文字送出
+                self._send_text_cb(str(payload))
             elif kind == "send_image":
                 self._send_image_cb(str(payload))
             elif kind == "connect":
@@ -394,10 +397,6 @@ def _wire_node(
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    node.ui = _WorkerUI(
-        commands, node, avatar_path_holder, send_profile_sync, start_send_image
-    )
-
     def broadcast(text: str, corrupt_first_byte: bool = False) -> None:
         if len(text) > max_message_chars:
             msg = f"訊息超過 {max_message_chars} 字元上限（目前 {len(text)} 字），已取消發送。"
@@ -434,6 +433,15 @@ def _wire_node(
             )
 
     node._broadcast_encrypted_message = broadcast
+
+    node.ui = _WorkerUI(
+        commands,
+        node,
+        avatar_path_holder,
+        send_profile_sync,
+        broadcast,
+        start_send_image,
+    )
 
     def target_authenticated() -> bool:
         if initial_target is None:
