@@ -1,414 +1,234 @@
+from dataclasses import dataclass
 from datetime import datetime
-import ipaddress
-import re
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QKeyEvent
+from PySide6.QtCore import QMimeData, Qt, QTimer, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QKeyEvent
 from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QDialogButtonBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QTextEdit,
-    QToolButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.theme import apply_theme, current_theme, get_palette, theme_changed_signal
-from ui.widgets.message_bubble import ChatItem, MessageBubble
-from ui.widgets.system_notice import SystemNotice
+from ui.widgets.message_bubble import MessageBubble
 
-MAX_MESSAGE_CHARS = 4000
+try:
+    from core.models import ChatItem
+except ImportError:
 
-
-def validate_endpoint(endpoint_str: str) -> tuple[bool, str]:
-    """驗證 IPv4:Port 或 [IPv6]:Port 格式，並回傳友善提示。"""
-    s = endpoint_str.strip()
-    if not s:
-        return False, "請輸入目標節點的 IP 與埠號。"
-
-    ipv6_match = re.fullmatch(r"\[([^\]]+)\]:(\d{1,5})", s)
-    if ipv6_match:
-        host, port_str = ipv6_match.group(1), ipv6_match.group(2)
-        try:
-            ip_obj = ipaddress.ip_address(host)
-            if ip_obj.version != 6:
-                return False, "中括號內必須為有效的 IPv6 位址。"
-        except ValueError:
-            return False, "IPv6 位址格式無效，範例：[2001:db8::1]:50000"
-        port = int(port_str)
-        if not (1 <= port <= 65535):
-            return False, "埠號必須介於 1 到 65535 之間。"
-        return True, ""
-
-    if ":" in s and not s.startswith("["):
-        parts = s.rsplit(":", 1)
-        if len(parts) == 2:
-            host, port_str = parts
-            try:
-                ip_obj = ipaddress.ip_address(host)
-                if ip_obj.version != 4:
-                    return False, "IPv6 位址請使用中括號包覆，例如：[fe80::1]:50000"
-            except ValueError:
-                return False, "IPv4 位址格式無效，範例：192.168.1.10:50000"
-            if not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
-                return False, "埠號必須介於 1 到 65535 之間。"
-            return True, ""
-
-    return False, "格式錯誤，請輸入 IPv4:Port（如 192.168.1.10:50000）或 [IPv6]:Port。"
+    @dataclass
+    class ChatItem:  # type: ignore[no-redef]
+        msg_type: str
+        sender_id: str
+        sender_name: str
+        text: str
+        timestamp: str
+        is_self: bool
+        image_path: str = ""
 
 
-class IpConnectDialog(QDialog):
-    """點擊輸入列左側 '...' 選單開啟的手動 IP 直連視窗。"""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("跨網段手動直連節點")
-        self.setMinimumWidth(380)
-        self.endpoint_value = ""
-        self._init_ui()
-        self.apply_theme(current_theme())
-
-    def apply_theme(self, theme_name: str) -> None:
-        p = get_palette(theme_name)
-        self.setStyleSheet(
-            f"""
-            QDialog {{
-                background-color: {p["bg_elevated"]};
-                color: {p["text_primary"]};
-            }}
-            QLabel {{
-                color: {p["text_primary"]};
-                background-color: transparent;
-            }}
-            QLineEdit {{
-                background-color: {p["bg_app"]};
-                color: {p["text_primary"]};
-                border: 1px solid {p["border"]};
-                border-radius: 6px;
-                padding: 8px 10px;
-                font-size: 13px;
-            }}
-            QLineEdit:focus {{
-                border: 1px solid {p["accent"]};
-            }}
-            """
-        )
-        self.desc.setStyleSheet(f"color: {p['text_secondary']}; font-size: 13px;")
-        self.error_label.setStyleSheet(f"color: {p['error_text']}; font-size: 12px;")
-        self.ok_btn.setStyleSheet(
-            f"background-color: {p['accent']}; color: #FFFFFF; padding: 6px 14px; border-radius: 6px;"
-        )
-        self.cancel_btn.setStyleSheet(
-            f"background-color: {p['bg_hover']}; color: {p['text_primary']}; padding: 6px 14px; border-radius: 6px;"
-        )
-
-    def _init_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setSpacing(10)
-
-        self.desc = QLabel(
-            "請輸入目標節點的位址與埠號：\n"
-            "• IPv4 範例：192.168.1.25:50000\n"
-            "• IPv6 範例：[2001:db8::1]:50000\n"
-            "（若目前環境不支援 IPv6 路由，請優先使用 IPv4 位址連線）"
-        )
-        self.desc.setWordWrap(True)
-        layout.addWidget(self.desc)
-
-        self.input_edit = QLineEdit()
-        self.input_edit.setPlaceholderText("例如：192.168.1.25:50000 或 [fe80::1]:50000")
-        layout.addWidget(self.input_edit)
-
-        self.error_label = QLabel("")
-        self.error_label.setWordWrap(True)
-        self.error_label.hide()
-        layout.addWidget(self.error_label)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        self.ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
-        self.ok_btn.setText("發起連線")
-        self.cancel_btn.setText("取消")
-        buttons.accepted.connect(self._on_accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def _on_accept(self) -> None:
-        raw = self.input_edit.text().strip()
-        ok, err_msg = validate_endpoint(raw)
-        if not ok:
-            self.error_label.setText(err_msg)
-            self.error_label.show()
-            return
-        self.endpoint_value = raw
-        self.accept()
+MAX_TEXT_CHARS = 4000
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+SUPPORTED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
-class MessageInputEdit(QTextEdit):
-    """支援 Enter 送出、Shift+Enter 換行的多行輸入框。"""
+class _MessageInputEdit(QPlainTextEdit):
+    """支援 Enter 發送、Shift+Enter 換行，以及 Ctrl+V 直接貼上截圖的輸入框。"""
 
-    send_triggered = Signal()
+    submit_requested = Signal()
+    image_pasted = Signal(str)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                super().keyPressEvent(event)
+            else:
                 event.accept()
-                self.send_triggered.emit()
-                return
+                self.submit_requested.emit()
+            return
         super().keyPressEvent(event)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        if source.hasUrls():
+            for url in source.urls():
+                if url.isLocalFile():
+                    local_path = Path(url.toLocalFile())
+                    if local_path.suffix.lower() in SUPPORTED_IMAGE_EXTS and local_path.is_file():
+                        self.image_pasted.emit(str(local_path))
+                        return
+
+        if source.hasImage():
+            image_obj = source.imageData()
+            if isinstance(image_obj, QImage) and not image_obj.isNull():
+                cache_dir = Path(".image_cache")
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                temp_path = cache_dir / f"clipboard_{stamp}.png"
+                if image_obj.save(str(temp_path), "PNG"):
+                    self.image_pasted.emit(str(temp_path))
+                    return
+
+        super().insertFromMimeData(source)
 
 
 class ChatView(QWidget):
-    """聊天室主畫面（成員 C 負責）。"""
+    """P2P 聊天室主畫面：支援純文字與最大 10 MB 圖片傳送。"""
 
     send_message_requested = Signal(str)
+    send_image_requested = Signal(str)
     connect_peer_requested = Signal(str)
-    open_settings_requested = Signal()
-    leave_room_requested = Signal()
     theme_toggle_requested = Signal()
+    leave_requested = Signal()
+    leave_room_requested = Signal()
+    settings_requested = Signal()
+    open_settings_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._room_id = "nuk-cs-room"
         self._port = 50000
-        self._local_name = "Me"
+        self._local_name = "User"
         self._local_avatar_path: str | None = None
+        self._ipv6_available = True
+        self._applying_theme = False
+
+        self.setAcceptDrops(True)
         self._init_ui()
         self.apply_theme(current_theme())
         theme_changed_signal().connect(self.apply_theme)
 
-    def apply_theme(self, theme_name: str) -> None:
-        p = get_palette(theme_name)
-        is_dark = p["mode"] == "dark"
-
-        self.setStyleSheet(f"background-color: {p['bg_app']};")
-        self.top_bar.setStyleSheet(
-            f"QFrame {{ background-color: {p['bg_surface']}; border-bottom: 1px solid {p['border_subtle']}; }}"
-        )
-        self.room_title_label.setStyleSheet(
-            f"border: none; color: {p['text_primary']}; font-size: 15px; font-weight: 700;"
-        )
-        self.net_status_label.setStyleSheet(
-            f"border: none; color: {p['text_muted']}; font-size: 12px;"
-        )
-
-        self.theme_btn.setText("淺色模式" if is_dark else "深色模式")
-        self.theme_btn.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: {p["bg_elevated"]};
-                color: {p["text_secondary"]};
-                border: 1px solid {p["border"]};
-                border-radius: 6px;
-                padding: 6px 12px;
-                font-size: 13px;
-            }}
-            QPushButton:hover {{ background-color: {p["bg_hover"]}; }}
-            """
-        )
-
-        self.settings_btn.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: {p["bg_elevated"]};
-                color: {p["text_secondary"]};
-                border: 1px solid {p["border"]};
-                border-radius: 6px;
-                padding: 6px 12px;
-                font-size: 13px;
-            }}
-            QPushButton:hover {{ background-color: {p["bg_hover"]}; }}
-            """
-        )
-        self.leave_btn.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: {p["danger_bg"]};
-                color: {p["danger_text"]};
-                border: 1px solid {p["danger_border"]};
-                border-radius: 6px;
-                padding: 6px 12px;
-                font-size: 13px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{ background-color: {p["danger_hover"]}; }}
-            """
-        )
-
-        self.scroll_area.setStyleSheet(f"background-color: {p['bg_app']};")
-        self.msg_container.setStyleSheet(f"background-color: {p['bg_app']};")
-
-        self.bottom_bar.setStyleSheet(
-            f"QFrame {{ background-color: {p['bg_surface']}; border-top: 1px solid {p['border_subtle']}; }}"
-        )
-        self.more_btn.setStyleSheet(
-            f"""
-            QToolButton {{
-                background-color: {p["bg_elevated"]};
-                color: {p["text_secondary"]};
-                border: 1px solid {p["border"]};
-                border-radius: 8px;
-                font-weight: bold;
-            }}
-            QToolButton:hover {{ background-color: {p["bg_hover"]}; }}
-            QToolButton::menu-indicator {{ image: none; }}
-            """
-        )
-        self.more_menu.setStyleSheet(
-            f"""
-            QMenu {{
-                background-color: {p["bg_elevated"]};
-                color: {p["text_primary"]};
-                border: 1px solid {p["border"]};
-                padding: 4px;
-            }}
-            QMenu::item:selected {{
-                background-color: {p["bg_menu_selected"]};
-                color: {p["text_primary"]};
-            }}
-            """
-        )
-        self.input_edit.setStyleSheet(
-            f"""
-            QTextEdit {{
-                background-color: {p["bg_elevated"]};
-                color: {p["text_primary"]};
-                border: 1px solid {p["border"]};
-                border-radius: 8px;
-                padding: 8px 10px;
-                font-size: 14px;
-            }}
-            QTextEdit:focus {{ border: 1px solid {p["accent"]}; }}
-            """
-        )
-        self.send_btn.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: {p["accent"]};
-                color: #FFFFFF;
-                border: none;
-                border-radius: 8px;
-                font-size: 14px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{ background-color: {p["accent_hover"]}; }}
-            QPushButton:disabled {{ background-color: {p["accent_disabled"]}; }}
-            """
-        )
-        self._update_char_counter()
-
     def _init_ui(self) -> None:
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
-        # 1. 頂部列
-        self.top_bar = QFrame()
-        top_layout = QHBoxLayout(self.top_bar)
-        top_layout.setContentsMargins(16, 10, 16, 10)
-        top_layout.setSpacing(10)
+        # 頂部狀態與功能列
+        self._header_bar = QFrame()
+        self._header_bar.setFixedHeight(64)
+        header_layout = QHBoxLayout(self._header_bar)
+        header_layout.setContentsMargins(20, 10, 20, 10)
+        header_layout.setSpacing(10)
 
-        info_col = QVBoxLayout()
-        info_col.setSpacing(2)
-        self.room_title_label = QLabel(f"房間：{self._room_id}")
-        self.net_status_label = QLabel(f"本地 UDP 埠：{self._port} | 端對端加密就緒")
-        info_col.addWidget(self.room_title_label)
-        info_col.addWidget(self.net_status_label)
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(2)
 
-        top_layout.addLayout(info_col)
-        top_layout.addStretch(1)
+        self._room_title_label = QLabel(f"房間：{self._room_id}")
+        self._room_subtitle_label = QLabel(
+            f"本地 UDP 埠：{self._port} | IPv4 / IPv6 雙棧就緒"
+        )
+        title_col.addWidget(self._room_title_label)
+        title_col.addWidget(self._room_subtitle_label)
 
-        self.theme_btn = QPushButton("深色模式")
-        self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.theme_btn.clicked.connect(self.theme_toggle_requested.emit)
-        top_layout.addWidget(self.theme_btn)
+        header_layout.addLayout(title_col)
+        header_layout.addStretch(1)
 
-        self.settings_btn = QPushButton("個人設定")
-        self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_btn.clicked.connect(self.open_settings_requested.emit)
-        top_layout.addWidget(self.settings_btn)
+        self._theme_btn = QPushButton("淺色模式")
+        self._theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._theme_btn.setFixedHeight(34)
+        self._theme_btn.clicked.connect(self._on_toggle_theme)
 
-        self.leave_btn = QPushButton("離開房間")
-        self.leave_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.leave_btn.clicked.connect(self.leave_room_requested.emit)
-        top_layout.addWidget(self.leave_btn)
+        self._settings_btn = QPushButton("個人設定")
+        self._settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._settings_btn.setFixedHeight(34)
+        self._settings_btn.clicked.connect(self._on_open_settings)
 
-        main_layout.addWidget(self.top_bar)
+        self._leave_btn = QPushButton("離開房間")
+        self._leave_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._leave_btn.setFixedHeight(34)
+        self._leave_btn.clicked.connect(self._on_leave_room)
 
-        # 2. 訊息捲動區
-        self.scroll_area = QScrollArea()
-        self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        header_layout.addWidget(self._theme_btn)
+        header_layout.addWidget(self._settings_btn)
+        header_layout.addWidget(self._leave_btn)
 
-        self.msg_container = QWidget()
-        self.msg_layout = QVBoxLayout(self.msg_container)
-        self.msg_layout.setContentsMargins(0, 12, 0, 16)
-        self.msg_layout.setSpacing(6)
+        root_layout.addWidget(self._header_bar)
 
-        self.scroll_area.setWidget(self.msg_container)
-        main_layout.addWidget(self.scroll_area, stretch=1)
+        # 中央訊息捲動區
+        self._scroll_area = QScrollArea()
+        self._scroll_area.setWidgetResizable(True)
+        self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        # 3. 底部輸入列
-        self.bottom_bar = QFrame()
-        bottom_outer = QVBoxLayout(self.bottom_bar)
-        bottom_outer.setContentsMargins(14, 8, 14, 10)
-        bottom_outer.setSpacing(4)
+        self._messages_container = QWidget()
+        self._messages_layout = QVBoxLayout(self._messages_container)
+        self._messages_layout.setContentsMargins(8, 16, 8, 16)
+        self._messages_layout.setSpacing(10)
+        self._messages_layout.addStretch(1)
+
+        self._scroll_area.setWidget(self._messages_container)
+        root_layout.addWidget(self._scroll_area, 1)
+
+        # 底部輸入區
+        self._footer_bar = QFrame()
+        footer_outer = QVBoxLayout(self._footer_bar)
+        footer_outer.setContentsMargins(16, 10, 16, 8)
+        footer_outer.setSpacing(4)
 
         input_row = QHBoxLayout()
-        input_row.setSpacing(8)
+        input_row.setContentsMargins(0, 0, 0, 0)
+        input_row.setSpacing(10)
 
-        self.more_btn = QToolButton()
-        self.more_btn.setText("•••")
-        self.more_btn.setToolTip("更多連線與測試工具")
-        self.more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.more_btn.setFixedSize(38, 38)
+        self._more_btn = QPushButton("...")
+        self._more_btn.setToolTip("傳送圖片（最大 10 MB）或更多功能")
+        self._more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._more_btn.setFixedSize(44, 44)
+        self._more_btn.clicked.connect(self._on_more_clicked)
 
-        self.more_menu = QMenu(self.more_btn)
-        connect_action = QAction("手動 IP 連線（IPv4 / IPv6）...", self)
-        connect_action.triggered.connect(self._open_ip_connect_dialog)
-        self.more_menu.addAction(connect_action)
-        self.more_btn.setMenu(self.more_menu)
-        input_row.addWidget(self.more_btn, alignment=Qt.AlignmentFlag.AlignBottom)
+        self._input_edit = _MessageInputEdit()
+        self._input_edit.setPlaceholderText("輸入訊息（Enter 發送，Shift+Enter 換行）...")
+        self._input_edit.setFixedHeight(44)
+        self._input_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._input_edit.submit_requested.connect(self._on_send_clicked)
+        self._input_edit.image_pasted.connect(self._emit_validated_image)
+        self._input_edit.textChanged.connect(self._update_char_counter)
 
-        self.input_edit = MessageInputEdit()
-        self.input_edit.setPlaceholderText("輸入訊息（Enter 發送，Shift+Enter 換行）...")
-        self.input_edit.setFixedHeight(44)
-        self.input_edit.textChanged.connect(self._update_char_counter)
-        self.input_edit.send_triggered.connect(self._handle_send_clicked)
-        input_row.addWidget(self.input_edit, stretch=1)
+        self._send_btn = QPushButton("發送")
+        self._send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._send_btn.setFixedSize(76, 44)
+        self._send_btn.clicked.connect(self._on_send_clicked)
 
-        self.send_btn = QPushButton("發送")
-        self.send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.send_btn.setFixedSize(72, 38)
-        self.send_btn.clicked.connect(self._handle_send_clicked)
-        input_row.addWidget(self.send_btn, alignment=Qt.AlignmentFlag.AlignBottom)
+        input_row.addWidget(self._more_btn)
+        input_row.addWidget(self._input_edit, 1)
+        input_row.addWidget(self._send_btn)
 
-        bottom_outer.addLayout(input_row)
+        self._char_count_label = QLabel(f"0 / {MAX_TEXT_CHARS}")
+        self._char_count_label.setAlignment(Qt.AlignmentFlag.AlignRight)
 
-        self.char_count_label = QLabel(f"0 / {MAX_MESSAGE_CHARS}")
-        self.char_count_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        bottom_outer.addWidget(self.char_count_label)
+        footer_outer.addLayout(input_row)
+        footer_outer.addWidget(self._char_count_label)
 
-        main_layout.addWidget(self.bottom_bar)
+        root_layout.addWidget(self._footer_bar)
+
+    # ------------------------------------------------------------------
+    # 公開介面（供 MainWindow 呼叫）
+    # ------------------------------------------------------------------
+
+    def configure(self, config: dict) -> None:
+        self.set_room_context(
+            room_id=str(config.get("room_id", "nuk-cs-room")),
+            port=int(config.get("port", 50000)),
+            local_name=str(config.get("nickname", "User")),
+            local_avatar_path=config.get("avatar_path") or None,
+            ipv6_available=True,
+        )
 
     def set_room_context(
         self,
+        *,
         room_id: str,
         port: int,
-        local_name: str,
+        local_name: str = "User",
         local_avatar_path: str | None = None,
         ipv6_available: bool = True,
     ) -> None:
@@ -416,145 +236,310 @@ class ChatView(QWidget):
         self._port = port
         self._local_name = local_name
         self._local_avatar_path = local_avatar_path
+        self._ipv6_available = ipv6_available
 
-        self.room_title_label.setText(f"房間：{room_id}")
-        net_note = "IPv4 / IPv6 雙棧就緒" if ipv6_available else "僅 IPv4 模式（IPv6 不可用）"
-        self.net_status_label.setText(f"本地 UDP 埠：{port} | {net_note}")
+        self._room_title_label.setText(f"房間：{self._room_id}")
+        stack_text = "IPv4 / IPv6 雙棧就緒" if ipv6_available else "IPv4 模式"
+        self._room_subtitle_label.setText(f"本地 UDP 埠：{self._port} | {stack_text}")
 
-    def update_local_profile(self, local_name: str, local_avatar_path: str | None) -> None:
-        self._local_name = local_name
-        self._local_avatar_path = local_avatar_path
-
-    def append_message(self, item: ChatItem, avatar_path: str | None = None) -> None:
-        if item.msg_type == "system":
-            self.append_system_notice(item.text)
-            return
-
-        if item.is_self:
-            avatar = avatar_path or self._local_avatar_path
-        else:
-            avatar = avatar_path or "assets/default_avatar.png"
-        bubble = MessageBubble(item=item, avatar_path=avatar)
-        self._insert_widget(bubble)
-
-    def append_system_notice(self, text: str) -> None:
-        notice = SystemNotice(text=text)
-        self._insert_widget(notice)
-
-    def show_error(self, message: str) -> None:
-        QMessageBox.warning(self, "連線或訊息提示", message)
+    def update_local_profile(
+        self, new_name: str, new_avatar_path: str | None = None
+    ) -> None:
+        self._local_name = new_name
+        self._local_avatar_path = new_avatar_path or None
 
     def clear_messages(self) -> None:
-        while self.msg_layout.count() > 0:
-            child = self.msg_layout.takeAt(0)
-            if child and child.widget():
-                child.widget().deleteLater()
+        while self._messages_layout.count() > 1:
+            item = self._messages_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
 
-    def _insert_widget(self, widget: QWidget) -> None:
-        self.msg_layout.addWidget(widget)
-        QTimer.singleShot(50, self._scroll_to_bottom)
+    def append_message(self, item: ChatItem, avatar_path: str | None = None) -> None:
+        resolved_avatar = (
+            self._local_avatar_path if item.is_self else avatar_path
+        )
+        bubble = MessageBubble(item=item, avatar_path=resolved_avatar, parent=self._messages_container)
+        insert_pos = max(0, self._messages_layout.count() - 1)
+        self._messages_layout.insertWidget(insert_pos, bubble)
+        self._schedule_scroll_bottom()
+
+    def append_system_notice(self, text: str) -> None:
+        wrapper = QWidget(self._messages_container)
+        wrapper.setStyleSheet("background-color: transparent;")
+        row = QHBoxLayout(wrapper)
+        row.setContentsMargins(16, 4, 16, 4)
+
+        pill = QLabel(text)
+        pill.setWordWrap(True)
+        pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pill.setMaximumWidth(280)
+        pill.setStyleSheet(
+            """
+            QLabel {
+                background-color: #E2E8F0;
+                color: #1E293B;
+                border-radius: 12px;
+                padding: 8px 16px;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            """
+        )
+
+        row.addStretch(1)
+        row.addWidget(pill)
+        row.addStretch(1)
+
+        insert_pos = max(0, self._messages_layout.count() - 1)
+        self._messages_layout.insertWidget(insert_pos, wrapper)
+        self._schedule_scroll_bottom()
+
+    # ------------------------------------------------------------------
+    # 事件與互動邏輯
+    # ------------------------------------------------------------------
+
+    def _schedule_scroll_bottom(self) -> None:
+        QTimer.singleShot(15, self._scroll_to_bottom)
+        QTimer.singleShot(80, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:
-        sb = self.scroll_area.verticalScrollBar()
-        sb.setValue(sb.maximum())
+        bar = self._scroll_area.verticalScrollBar()
+        bar.setValue(bar.maximum())
 
     def _update_char_counter(self) -> None:
-        p = get_palette(current_theme())
-        length = len(self.input_edit.toPlainText())
-        self.char_count_label.setText(f"{length} / {MAX_MESSAGE_CHARS}")
-        if length > MAX_MESSAGE_CHARS:
-            self.char_count_label.setStyleSheet(
-                f"border: none; color: {p['error_text']}; font-size: 11px; font-weight: 600;"
-            )
-            self.send_btn.setEnabled(False)
+        length = len(self._input_edit.toPlainText())
+        self._char_count_label.setText(f"{length} / {MAX_TEXT_CHARS}")
+        if length > MAX_TEXT_CHARS:
+            self._char_count_label.setStyleSheet("color: #EF4444; font-size: 11px; font-weight: 600;")
         else:
-            self.char_count_label.setStyleSheet(
-                f"border: none; color: {p['text_time']}; font-size: 11px;"
+            p = get_palette(current_theme())
+            self._char_count_label.setStyleSheet(
+                f"color: {p.get('text_muted', '#94A3B8')}; font-size: 11px;"
             )
-            self.send_btn.setEnabled(True)
 
-    def _handle_send_clicked(self) -> None:
-        text = self.input_edit.toPlainText().strip()
-        if not text:
+    def _on_send_clicked(self) -> None:
+        text = self._input_edit.toPlainText()
+        if not text.strip():
             return
-        if len(text) > MAX_MESSAGE_CHARS:
-            self.show_error(f"訊息超過 {MAX_MESSAGE_CHARS} 字元上限，請縮短後再發送。")
+        if len(text) > MAX_TEXT_CHARS:
+            QMessageBox.warning(
+                self,
+                "訊息過長",
+                f"文字訊息上限為 {MAX_TEXT_CHARS} 字元（目前 {len(text)} 字）。",
+            )
             return
-
-        self.input_edit.clear()
+        self._input_edit.clear()
         self.send_message_requested.emit(text)
 
-    def _open_ip_connect_dialog(self) -> None:
-        dialog = IpConnectDialog(self)
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.endpoint_value:
-            self.append_system_notice(f"正在嘗試連線至 {dialog.endpoint_value} ...")
-            self.connect_peer_requested.emit(dialog.endpoint_value)
+    def _on_more_clicked(self) -> None:
+        menu = QMenu(self)
+        send_img_action = menu.addAction("傳送圖片（最大 10 MB）...")
+        clear_action = menu.addAction("清空目前畫面訊息")
 
-
-if __name__ == "__main__":
-    import sys
-
-    app = QApplication(sys.argv)
-    apply_theme("light")
-    view = ChatView()
-    view.theme_toggle_requested.connect(
-        lambda: apply_theme("dark" if current_theme() == "light" else "light")
-    )
-    view.setWindowTitle("P2P 加密聊天室 - 成員 C 畫面獨立預覽")
-    view.resize(760, 600)
-    view.set_room_context(
-        room_id="nuk-cs-room",
-        port=50000,
-        local_name="宏閔",
-        ipv6_available=False,
-    )
-
-    view.append_system_notice("Alice 加入了聊天室")
-    view.append_message(
-        ChatItem(
-            msg_type="text",
-            sender_id="peer_a",
-            sender_name="Alice",
-            text="嗨！我已經連上房間並完成 X25519 金鑰交換了。",
-            timestamp="20:50",
-            is_self=False,
+        action = menu.exec(
+            self._more_btn.mapToGlobal(self._more_btn.rect().topLeft())
         )
-    )
-    view.append_message(
-        ChatItem(
-            msg_type="text",
-            sender_id="self",
-            sender_name="宏閔",
-            text="收到！目前這邊測試僅 IPv4 模式也能正常收發加密訊息。",
-            timestamp="20:51",
-            is_self=True,
-        )
-    )
-    view.append_system_notice("Bob 離開了聊天室（發送金鑰已輪換至 Epoch=2）")
+        if action == send_img_action:
+            self._on_select_image()
+        elif action == clear_action:
+            self.clear_messages()
 
-    def _mock_send(msg_text: str) -> None:
-        now_str = datetime.now().strftime("%H:%M")
-        view.append_message(
-            ChatItem(
-                msg_type="text",
-                sender_id="self",
-                sender_name="宏閔",
-                text=msg_text,
-                timestamp=now_str,
-                is_self=True,
+    def _on_select_image(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "選擇要傳送的圖片（最大 10 MB）",
+            "",
+            "圖片檔案 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)",
+        )
+        if file_path:
+            self._emit_validated_image(file_path)
+
+    def _emit_validated_image(self, file_path: str) -> None:
+        path = Path(file_path)
+        if not path.is_file():
+            return
+        size = path.stat().st_size
+        if size == 0:
+            QMessageBox.warning(self, "檔案無效", "圖片檔案為空，無法發送。")
+            return
+        if size > MAX_IMAGE_BYTES:
+            mb = size / (1024 * 1024)
+            QMessageBox.warning(
+                self,
+                "檔案過大",
+                f"圖片大小為 {mb:.2f} MB，超過 10 MB 上限，請重新選擇。",
             )
-        )
+            return
+        self.send_image_requested.emit(str(path))
 
-    view.send_message_requested.connect(_mock_send)
-    view.connect_peer_requested.connect(
-        lambda ep: view.append_system_notice(f"[預覽] 已觸發 connect_peer('{ep}')")
-    )
-    view.open_settings_requested.connect(
-        lambda: QMessageBox.information(view, "預覽", "此處將開啟成員 B 製作的個人設定彈窗。")
-    )
-    view.leave_room_requested.connect(
-        lambda: QMessageBox.information(view, "預覽", "此處將呼叫 leave_room() 並切回啟動頁。")
-    )
+    def _on_toggle_theme(self) -> None:
+        self.theme_toggle_requested.emit()
 
-    view.show()
-    sys.exit(app.exec())
+    def _on_open_settings(self) -> None:
+        self.settings_requested.emit()
+        self.open_settings_requested.emit()
+
+    def _on_leave_room(self) -> None:
+        self.leave_requested.emit()
+        self.leave_room_requested.emit()
+
+    # ------------------------------------------------------------------
+    # 拖曳圖片進視窗傳送
+    # ------------------------------------------------------------------
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in SUPPORTED_IMAGE_EXTS:
+                    event.acceptProposedAction()
+                    return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    path = Path(url.toLocalFile())
+                    if path.suffix.lower() in SUPPORTED_IMAGE_EXTS and path.is_file():
+                        event.acceptProposedAction()
+                        self._emit_validated_image(str(path))
+                        return
+        super().dropEvent(event)
+
+    # ------------------------------------------------------------------
+    # 主題套用（不覆寫 changeEvent 避免 PaletteChange 無限遞迴）
+    # ------------------------------------------------------------------
+
+    def apply_theme(self, theme_name: str) -> None:
+        if self._applying_theme:
+            return
+        self._applying_theme = True
+        try:
+            p = get_palette(theme_name)
+            is_dark = theme_name == "dark"
+
+            bg_main = p.get("bg_app") or ("#0F172A" if is_dark else "#FFFFFF")
+            bg_bar = p.get("bg_surface") or ("#1E293B" if is_dark else "#F8FAFC")
+            bg_input = p.get("bg_elevated") or ("#1E293B" if is_dark else "#FFFFFF")
+            border_col = p.get("border") or ("#475569" if is_dark else "#CBD5E1")
+            text_primary = p.get("text_primary") or ("#F8FAFC" if is_dark else "#0F172A")
+            text_muted = p.get("text_muted") or "#94A3B8"
+            accent = p.get("accent") or ("#3B82F6" if is_dark else "#2563EB")
+
+            self._theme_btn.setText("淺色模式" if is_dark else "深色模式")
+
+            self.setStyleSheet(f"background-color: {bg_main};")
+            self._header_bar.setStyleSheet(
+                f"""
+                QFrame {{
+                    background-color: {bg_bar};
+                    border-bottom: 1px solid {border_col};
+                }}
+                """
+            )
+            self._room_title_label.setStyleSheet(
+                f"color: {text_primary}; font-size: 16px; font-weight: 700; border: none;"
+            )
+            self._room_subtitle_label.setStyleSheet(
+                f"color: {text_muted}; font-size: 12px; border: none;"
+            )
+
+            btn_bg = "#1E293B" if is_dark else "#F1F5F9"
+            btn_hover = "#334155" if is_dark else "#E2E8F0"
+            common_btn_style = f"""
+                QPushButton {{
+                    background-color: {btn_bg};
+                    color: {text_primary};
+                    border: 1px solid {border_col};
+                    border-radius: 8px;
+                    padding: 0 14px;
+                    font-size: 13px;
+                    font-weight: 600;
+                }}
+                QPushButton:hover {{
+                    background-color: {btn_hover};
+                }}
+            """
+            self._theme_btn.setStyleSheet(common_btn_style)
+            self._settings_btn.setStyleSheet(common_btn_style)
+
+            leave_bg = "#3F1D24" if is_dark else "#FEE2E2"
+            leave_fg = "#FCA5A5" if is_dark else "#DC2626"
+            leave_hover = "#7F1D1D" if is_dark else "#FECACA"
+            self._leave_btn.setStyleSheet(
+                f"""
+                QPushButton {{
+                    background-color: {leave_bg};
+                    color: {leave_fg};
+                    border: 1px solid {leave_hover};
+                    border-radius: 8px;
+                    padding: 0 14px;
+                    font-size: 13px;
+                    font-weight: 600;
+                }}
+                QPushButton:hover {{
+                    background-color: {leave_hover};
+                }}
+                """
+            )
+
+            self._scroll_area.setStyleSheet(f"background-color: {bg_main}; border: none;")
+            self._messages_container.setStyleSheet(f"background-color: {bg_main};")
+
+            self._footer_bar.setStyleSheet(
+                f"""
+                QFrame {{
+                    background-color: {bg_bar};
+                    border-top: 1px solid {border_col};
+                }}
+                """
+            )
+            self._more_btn.setStyleSheet(
+                f"""
+                QPushButton {{
+                    background-color: {bg_input};
+                    color: {text_primary};
+                    border: 1px solid {border_col};
+                    border-radius: 10px;
+                    font-size: 16px;
+                    font-weight: 700;
+                }}
+                QPushButton:hover {{
+                    background-color: {btn_hover};
+                }}
+                """
+            )
+            self._input_edit.setStyleSheet(
+                f"""
+                QPlainTextEdit {{
+                    background-color: {bg_input};
+                    color: {text_primary};
+                    border: 1px solid {border_col};
+                    border-radius: 10px;
+                    padding: 9px 12px;
+                    font-size: 14px;
+                }}
+                QPlainTextEdit:focus {{
+                    border: 1px solid {accent};
+                }}
+                """
+            )
+            self._send_btn.setStyleSheet(
+                f"""
+                QPushButton {{
+                    background-color: {accent};
+                    color: #FFFFFF;
+                    border: none;
+                    border-radius: 10px;
+                    font-size: 14px;
+                    font-weight: 700;
+                }}
+                QPushButton:hover {{
+                    background-color: #2563EB;
+                }}
+                """
+            )
+            self._update_char_counter()
+        finally:
+            self._applying_theme = False
