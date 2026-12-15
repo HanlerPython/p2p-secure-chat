@@ -95,7 +95,7 @@ class PeerReceiveRatchet:
     def consume_message_key(self, epoch: int, target_index: int) -> bytes:
         now = time.monotonic()
 
-        # 1. 優先查詢是否為先前亂序預先衍生的 Skipped Key（取出即銷毀，防重放）
+        # 1. 優先查詢是否為先前亂序預先衍生的 Skipped Key
         cached = self.skipped_keys.pop((epoch, target_index), None)
         if cached is not None:
             return cached[0]

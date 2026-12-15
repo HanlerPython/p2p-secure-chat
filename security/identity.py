@@ -159,7 +159,7 @@ class NodeIdentity:
             if not self.verify_node_id(peer_id, peer_ed_bytes):
                 raise HandshakeError("對方 Node_ID 與 Ed25519 公鑰雜湊不符")
 
-            # 若雙方同時發起握手，以 Node_ID 較小者作為 Initiator 打破對稱僵局
+            # 若雙方同時發起握手，以 Node_ID 較小者作為 Initiator
             existing = self._pending.get(peer_id)
             if existing and existing.role == "initiator" and self.node_id < peer_id:
                 return None, None

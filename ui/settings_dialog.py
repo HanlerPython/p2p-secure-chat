@@ -31,7 +31,7 @@ class SettingsDialog(QDialog):
         current_theme: Optional[str] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
-        # 相容成員 C 傳入 (current_name, current_avatar, ...) 與成員 B 傳入 (current_config_dict, parent)
+        # 同時相容舊版參數與 config 字典呼叫方式
         if isinstance(current_config, dict):
             actual_parent = current_avatar if isinstance(current_avatar, QWidget) else parent
             super().__init__(actual_parent)
@@ -247,11 +247,11 @@ class SettingsDialog(QDialog):
         self.accept()
 
     def get_updated_config(self) -> dict:
-        """供成員 B 的 MainWindow 取得更新後的設定字典。"""
+        """供 MainWindow 取得設定字典。"""
         return dict(self._config)
 
     def get_settings(self) -> tuple[str, str]:
-        """相容成員 C 的 ChatView 呼叫介面：(nickname, avatar_path)。"""
+        """相容 ChatView 呼叫介面"""
         return (
             self._config.get("nickname", ""),
             self._config.get("avatar_path") or "",

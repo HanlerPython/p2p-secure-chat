@@ -94,8 +94,8 @@ class RoomManager:
 
     def handle_peer_departure(self, departed_id: bytes) -> str | None:
         """
-        移除離線節點並強制執行群組發送鏈金鑰輪換（Post-Compromise Security）。
-        回傳離線節點名稱；若該節點已不在清單中則回傳 None。
+        移除離線節點並強制執行群組發送鏈金鑰輪換
+        回傳離線節點名稱；若該節點已不在清單中則回傳 None
         """
         session = self.peers.pop(departed_id, None)
         if session is None:
@@ -106,7 +106,7 @@ class RoomManager:
         self.identity.remove_peer(departed_id)
         self.cipher.remove_peer(departed_id)
 
-        # 若離線者曾持有群組發送鏈金鑰，必須立即輪換至新 Epoch 並透過成對金鑰重發給剩餘成員
+        # 若離線者曾持有群組發送鏈金鑰，則輪換至新 Epoch 並透過成對金鑰重發給剩餘成員
         if was_authenticated:
             self._rotate_and_distribute_sender_key()
 

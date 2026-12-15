@@ -27,8 +27,8 @@ IMAGE_CACHE_DIR = Path(".image_cache")
 PROFILE_MSG_PREFIX = "\x00__P2P_PROFILE__\x00"
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 圖片與頭像共用上限：10 MB
-IMAGE_CHUNK_DATA_SIZE = 960         # 單塊原始資料大小（加密＋標頭後約 1022B，低於 1100B UDP 上限）
-IMAGE_WINDOW_SIZE = 24              # 滑動視窗大小（同時在途最多 24 塊，避免溢位 OS UDP 緩衝區）
+IMAGE_CHUNK_DATA_SIZE = 960         # 單塊原始資料大小
+IMAGE_WINDOW_SIZE = 24              # 滑動視窗大小
 IMAGE_ACK_TIMEOUT = 0.20            # 單塊重傳逾時（秒）
 IMAGE_MAX_RETRIES = 30              # 單塊最大重試次數
 

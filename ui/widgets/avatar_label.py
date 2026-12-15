@@ -14,10 +14,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-# 1. 【放檔案上方】取得專案根目錄下的 avatar.png 路徑
-# 如果你的 avatar.png 放在 assets/ 資料夾裡，請改成：
 DEFAULT_AVATAR_PATH = Path(__file__).resolve().parents[2] / "assets" / "aeb9da3288fef177e17a0c2e5408e615.png"
-# DEFAULT_AVATAR_PATH = Path(__file__).resolve().parents[2] / "avatar.png"
 
 # 當 avatar.png 找不到時的備用色票
 DEFAULT_PALETTE = [
@@ -55,7 +52,7 @@ class AvatarLabel(QWidget):
         if self._clickable:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        # 2. 【放 __init__ 裡面】優先載入傳入圖片；若未傳入則預設載入專案的 avatar.png
+        # 優先載入傳入圖片；若未傳入則預設載入專案的 avatar.png
         target_image = image_path or (
             str(DEFAULT_AVATAR_PATH) if DEFAULT_AVATAR_PATH.is_file() else None
         )
@@ -158,38 +155,3 @@ class AvatarLabel(QWidget):
         pen = QPen(QColor(255, 255, 255, 40), 1.5)
         painter.setPen(pen)
         painter.drawEllipse(rect.adjusted(0.75, 0.75, -0.75, -0.75))
-
-# if __name__ == "__main__":
-#     import sys
-#     from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout
-
-#     app = QApplication(sys.argv)
-#     window = QWidget()
-#     window.setWindowTitle("AvatarLabel 元件測試")
-#     window.setStyleSheet("background-color: #1E1E2E;")
-#     layout = QHBoxLayout(window)
-
-#     # 1. 小尺寸聊天室訊息頭像（預設文字）
-#     chat_avatar = AvatarLabel(size=40, nickname="Alice")
-
-#     # 2. 中尺寸聯絡人頭像（不同暱稱自動配不同底色）
-#     peer_avatar = AvatarLabel(size=56, nickname="王小明")
-
-#     # 3. 大尺寸可點擊設定頭像（點擊可選擇本機圖片測試裁切）
-#     setup_avatar = AvatarLabel(size=96, nickname="Me", clickable=True)
-
-#     def choose_image():
-#         path, _ = QFileDialog.getOpenFileName(
-#             window, "選擇頭像圖片", "", "Images (*.png *.jpg *.jpeg *.webp)"
-#         )
-#         if path:
-#             setup_avatar.set_image(path)
-
-#     setup_avatar.clicked.connect(choose_image)
-
-#     layout.addWidget(chat_avatar)
-#     layout.addWidget(peer_avatar)
-#     layout.addWidget(setup_avatar)
-#     window.resize(320, 160)
-#     window.show()
-#     sys.exit(app.exec())

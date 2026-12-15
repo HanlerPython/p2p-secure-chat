@@ -225,13 +225,13 @@ class MessageBubble(QWidget):
         fm = self._bubble_label.fontMetrics()
 
         max_bubble_w = 520
-        # 左右 padding (14*2=28) + border (2) + 防誤差安全緩衝 (10) = 40
+        # 左右 padding (14*2=28) + border (2) + 10 = 40
         horiz_padding = 40
 
         max_line_px = 0
         for raw_line in (formatted.splitlines() or [""]):
             if raw_line:
-                # 使用 boundingRect().width() 與 horizontalAdvance 取較大值，精準涵蓋斜體/特殊符號寬度
+                # 使用 boundingRect().width() 與 horizontalAdvance 取較大值
                 w1 = fm.horizontalAdvance(raw_line)
                 w2 = fm.boundingRect(raw_line).width()
                 max_line_px = max(max_line_px, w1, w2)

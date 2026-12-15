@@ -43,7 +43,7 @@ SUPPORTED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
 class _MessageInputEdit(QPlainTextEdit):
-    """支援 Enter 發送、Shift+Enter 換行、Ctrl+V 貼上截圖，並修正 IME 組字時 placeholder 重疊的輸入框。"""
+    # 支援 Enter 發送、Shift+Enter 換行、Ctrl+V 貼上截圖
 
     submit_requested = Signal()
     image_pasted = Signal(str)
