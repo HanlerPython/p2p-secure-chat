@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, Qt, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QKeyEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QInputMethodEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -43,10 +43,27 @@ SUPPORTED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
 class _MessageInputEdit(QPlainTextEdit):
-    """支援 Enter 發送、Shift+Enter 換行，以及 Ctrl+V 直接貼上截圖的輸入框。"""
+    """支援 Enter 發送、Shift+Enter 換行、Ctrl+V 貼上截圖，並修正 IME 組字時 placeholder 重疊的輸入框。"""
 
     submit_requested = Signal()
     image_pasted = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._saved_placeholder = ""
+
+    def setPlaceholderText(self, placeholderText: str) -> None:
+        self._saved_placeholder = placeholderText
+        super().setPlaceholderText(placeholderText)
+
+    def inputMethodEvent(self, event: QInputMethodEvent) -> None:
+        super().inputMethodEvent(event)
+        if event.preeditString() or not self.document().isEmpty():
+            if self.placeholderText():
+                super().setPlaceholderText("")
+        else:
+            if not self.placeholderText() and self._saved_placeholder:
+                super().setPlaceholderText(self._saved_placeholder)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -57,6 +74,28 @@ class _MessageInputEdit(QPlainTextEdit):
                 self.submit_requested.emit()
             return
         super().keyPressEvent(event)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        if source.hasUrls():
+            for url in source.urls():
+                if url.isLocalFile():
+                    local_path = Path(url.toLocalFile())
+                    if local_path.suffix.lower() in SUPPORTED_IMAGE_EXTS and local_path.is_file():
+                        self.image_pasted.emit(str(local_path))
+                        return
+
+        if source.hasImage():
+            image_obj = source.imageData()
+            if isinstance(image_obj, QImage) and not image_obj.isNull():
+                cache_dir = Path(".image_cache")
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                temp_path = cache_dir / f"clipboard_{stamp}.png"
+                if image_obj.save(str(temp_path), "PNG"):
+                    self.image_pasted.emit(str(temp_path))
+                    return
+
+        super().insertFromMimeData(source)
 
     def insertFromMimeData(self, source: QMimeData) -> None:
         if source.hasUrls():
