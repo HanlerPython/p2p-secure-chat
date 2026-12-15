@@ -160,7 +160,7 @@ class ImagePreviewDialog(QDialog):
         layout.addWidget(scroll)
 
 
-_LONG_UNBROKEN_RE = re.compile(r"[^\s]{36,}")
+_LONG_UNBROKEN_RE = re.compile(r"[^\s]{12,}")
 _COLLAPSE_CHAR_THRESHOLD = 600
 _COLLAPSE_LINE_THRESHOLD = 12
 _PREVIEW_CHAR_LIMIT = 450
@@ -168,10 +168,10 @@ _PREVIEW_LINE_LIMIT = 8
 _MAX_WIDGET_HEIGHT = 16777215
 
 
-def _format_wrappable_text(text: str, step: int = 36) -> str:
+def _format_wrappable_text(text: str, step: int = 8) -> str:
     def _insert_breaks(match: re.Match[str]) -> str:
         token = match.group(0)
-        return "\n".join(token[i : i + step] for i in range(0, len(token), step))
+        return "\u200b".join(token[i : i + step] for i in range(0, len(token), step))
 
     return _LONG_UNBROKEN_RE.sub(_insert_breaks, text)
 
@@ -222,23 +222,23 @@ class MessageBubble(QWidget):
 
     def _measure_bubble_size(self, formatted: str) -> tuple[int, int]:
         self._bubble_label.ensurePolished()
-        fm = QFontMetrics(self._bubble_label.font())
-        max_bubble_w = 520
-        max_inner_w = max_bubble_w - 30
+        font = self._bubble_label.font()
+        font.setPixelSize(14)
+        fm = QFontMetrics(font)
 
-        total_lines = 0
+        max_bubble_w = 520
+        horiz_padding = 32
+        max_inner_w = max_bubble_w - horiz_padding
+
         max_line_px = 0
         for raw_line in (formatted.splitlines() or [""]):
-            if not raw_line:
-                total_lines += 1
-                continue
-            line_px = fm.horizontalAdvance(raw_line)
-            max_line_px = max(max_line_px, line_px)
-            total_lines += max(1, (line_px + max_inner_w - 1) // max_inner_w)
+            if raw_line:
+                max_line_px = max(max_line_px, fm.horizontalAdvance(raw_line))
 
-        bubble_w = min(max_bubble_w, max(44, max_line_px + 32))
-        line_h = max(fm.lineSpacing(), 20)
-        bubble_h = max(42, total_lines * line_h + 24)
+        bubble_w = min(max_bubble_w, max(46, max_line_px + horiz_padding))
+        # 直接由 QLabel 依實際寬度與自動換行規則計算精準高度，徹底杜絕底部裁切
+        actual_h = self._bubble_label.heightForWidth(bubble_w)
+        bubble_h = max(42, actual_h + 4)
         return bubble_w, bubble_h
 
     def _apply_bubble_geometry(self, formatted: str) -> None:
@@ -255,21 +255,16 @@ class MessageBubble(QWidget):
             self._bubble_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._bubble_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         else:
+            bubble_w, bubble_h = self._measure_bubble_size(formatted)
             raw_stripped = self._displayed_raw_text().strip()
-            is_short_square = (not self._expanded) and ("\n" not in formatted) and (len(raw_stripped) <= 3)
+            is_single_char = (not self._expanded) and ("\n" not in formatted) and (len(raw_stripped) <= 1)
 
-            if is_short_square:
-                self._bubble_label.setMinimumWidth(44)
-                self._bubble_label.setFixedHeight(42)
+            self._bubble_label.setFixedSize(bubble_w, bubble_h)
+            if is_single_char:
                 self._bubble_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                self._bubble_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-                bubble_h = 42
             else:
-                bubble_w, bubble_h = self._measure_bubble_size(formatted)
-                self._bubble_label.setMinimumWidth(bubble_w)
-                self._bubble_label.setFixedHeight(bubble_h)
                 self._bubble_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-                self._bubble_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            self._bubble_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         name_h = 18 if self._name_label is not None else 0
         toggle_h = 24 if self._toggle_btn is not None else 0
