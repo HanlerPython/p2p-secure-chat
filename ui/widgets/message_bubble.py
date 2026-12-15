@@ -168,7 +168,7 @@ _PREVIEW_LINE_LIMIT = 8
 _MAX_WIDGET_HEIGHT = 16777215
 
 
-def _format_wrappable_text(text: str, step: int = 8) -> str:
+def _format_wrappable_text(text: str, step: int = 2) -> str:
     def _insert_breaks(match: re.Match[str]) -> str:
         token = match.group(0)
         return "\u200b".join(token[i : i + step] for i in range(0, len(token), step))
@@ -225,18 +225,16 @@ class MessageBubble(QWidget):
         fm = self._bubble_label.fontMetrics()
 
         max_bubble_w = 520
-        # 左右 padding (14*2=28) + border (2) + 防誤差安全緩衝 (10) = 40
-        horiz_padding = 40
+        horiz_padding = 32  # 左右 padding (14*2) + 4px 誤差緩衝，維持左右對稱
 
         max_line_px = 0
         for raw_line in (formatted.splitlines() or [""]):
             if raw_line:
-                # 使用 boundingRect().width() 與 horizontalAdvance 取較大值，精準涵蓋斜體/特殊符號寬度
                 w1 = fm.horizontalAdvance(raw_line)
                 w2 = fm.boundingRect(raw_line).width()
                 max_line_px = max(max_line_px, w1, w2)
 
-        bubble_w = min(max_bubble_w, max(48, max_line_px + horiz_padding))
+        bubble_w = min(max_bubble_w, max(46, max_line_px + horiz_padding))
         actual_h = self._bubble_label.heightForWidth(bubble_w)
         bubble_h = max(42, actual_h + 4)
         return bubble_w, bubble_h

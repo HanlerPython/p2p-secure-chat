@@ -369,6 +369,9 @@ class ChatView(QWidget):
             )
             return
         self._input_edit.clear()
+        self._input_edit.verticalScrollBar().setValue(0)
+        self._input_edit.horizontalScrollBar().setValue(0)
+        self._input_edit.ensureCursorVisible()
         self.send_message_requested.emit(text)
 
     def _on_more_clicked(self) -> None:
