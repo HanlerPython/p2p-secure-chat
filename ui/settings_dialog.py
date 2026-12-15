@@ -1,4 +1,4 @@
-from pathlib import Path
+from typing import Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -13,150 +13,237 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.theme import current_theme, get_palette, theme_changed_signal
+from ui.widgets.avatar_label import AvatarLabel, DEFAULT_AVATAR_PATH
 
 
 class SettingsDialog(QDialog):
-    """個人設定對話框：設定顯示暱稱與頭像圖片路徑。"""
+    """聊天室內的個人設定彈窗：允許在不中斷連線的情況下修改暱稱與頭像。"""
 
     def __init__(
         self,
-        current_name: str,
+        current_config: dict | str,
         current_avatar: str = "",
-        current_theme: str | None = None,
-        parent: QWidget | None = None,
+        current_theme: Optional[str] = None,
+        parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("個人設定")
-        self.setMinimumWidth(420)
-        self._init_ui(current_name, current_avatar)
-        self.apply_theme(current_theme or globals()["current_theme"]())
-        theme_changed_signal().connect(self.apply_theme)
+        # 相容成員 C 傳入 (current_name, current_avatar, ...) 與成員 B 傳入 (current_config_dict, parent)
+        if isinstance(current_config, dict):
+            actual_parent = current_avatar if isinstance(current_avatar, QWidget) else parent
+            super().__init__(actual_parent)
+            self._config = dict(current_config)
+        else:
+            super().__init__(parent)
+            self._config = {
+                "nickname": current_config,
+                "avatar_path": current_avatar or None,
+            }
 
-    def apply_theme(self, theme_name: str) -> None:
-        p = get_palette(theme_name)
+        self._avatar_path: Optional[str] = self._config.get("avatar_path") or None
+
+        self.setWindowTitle("個人設定")
+        self.setFixedWidth(380)
+        self.setModal(True)
+
+        self._init_ui()
+        self._apply_styles()
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(16)
+
+        title = QLabel("編輯個人資料")
+        title.setObjectName("dialogTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title)
+
+        # 頭像預覽與更換區
+        current_name = self._config.get("nickname", "User")
+        self.avatar_widget = AvatarLabel(
+            size=88,
+            nickname=current_name,
+            image_path=self._avatar_path,
+            clickable=True,
+        )
+        self.avatar_widget.clicked.connect(self._on_choose_avatar)
+
+        avatar_btn_row = QHBoxLayout()
+        avatar_btn_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        avatar_btn_row.setSpacing(8)
+
+        self.choose_btn = QPushButton("更換頭像")
+        self.choose_btn.setObjectName("secondaryBtn")
+        self.choose_btn.clicked.connect(self._on_choose_avatar)
+
+        self.reset_btn = QPushButton("恢復預設")
+        self.reset_btn.setObjectName("ghostBtn")
+        self.reset_btn.clicked.connect(self._on_reset_avatar)
+
+        avatar_btn_row.addWidget(self.choose_btn)
+        avatar_btn_row.addWidget(self.reset_btn)
+
+        layout.addWidget(self.avatar_widget, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addLayout(avatar_btn_row)
+
+        # 表單區
+        form = QFormLayout()
+        form.setSpacing(12)
+
+        self.nickname_input = QLineEdit(current_name)
+        self.nickname_input.setMaxLength(32)
+        self.nickname_input.setPlaceholderText("請輸入顯示暱稱")
+        self.nickname_input.textChanged.connect(self._on_nickname_changed)
+
+        room_value = QLabel(str(self._config.get("room_id", "-")))
+        room_value.setObjectName("readonlyValue")
+
+        port_value = QLabel(str(self._config.get("port", "-")))
+        port_value.setObjectName("readonlyValue")
+
+        form.addRow("顯示暱稱", self.nickname_input)
+        form.addRow("目前房間", room_value)
+        form.addRow("本地埠號", port_value)
+
+        layout.addLayout(form)
+
+        # 錯誤提示
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("errorLabel")
+        self.error_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.error_label.hide()
+        layout.addWidget(self.error_label)
+
+        # 底部確認 / 取消按鈕
+        action_row = QHBoxLayout()
+        action_row.setSpacing(10)
+
+        self.cancel_btn = QPushButton("取消")
+        self.cancel_btn.setObjectName("ghostBtn")
+        self.cancel_btn.setFixedHeight(36)
+        self.cancel_btn.clicked.connect(self.reject)
+
+        self.save_btn = QPushButton("儲存變更")
+        self.save_btn.setObjectName("primaryBtn")
+        self.save_btn.setFixedHeight(36)
+        self.save_btn.clicked.connect(self._on_save)
+
+        action_row.addWidget(self.cancel_btn)
+        action_row.addWidget(self.save_btn)
+        layout.addLayout(action_row)
+
+    def _apply_styles(self) -> None:
         self.setStyleSheet(
-            f"""
-            QDialog {{
-                background-color: {p["bg_elevated"]};
-                color: {p["text_primary"]};
-            }}
-            QLabel {{
-                color: {p["text_primary"]};
-                background-color: transparent;
-            }}
-            QLineEdit {{
-                background-color: {p["bg_app"]};
-                color: {p["text_primary"]};
-                border: 1px solid {p["border"]};
-                border-radius: 6px;
-                padding: 6px 8px;
-            }}
-            QLineEdit:focus {{
-                border: 1px solid {p["accent"]};
-            }}
-            QPushButton {{
-                background-color: {p["bg_hover"]};
-                color: {p["text_primary"]};
-                border: 1px solid {p["border"]};
-                border-radius: 6px;
-                padding: 6px 12px;
-            }}
-            QPushButton:hover {{
-                background-color: {p["border"]};
-            }}
             """
-        )
-        self._title_label.setStyleSheet(
-            f"font-size: 16px; font-weight: 700; color: {p['text_primary']}; background-color: transparent;"
-        )
-        self._hint_label.setStyleSheet(
-            f"color: {p['text_muted']}; font-size: 12px; background-color: transparent;"
-        )
-        self._save_btn.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: {p["accent"]};
+            SettingsDialog {
+                background-color: #1E1E2E;
+                font-family: "Microsoft JhengHei", sans-serif;
+            }
+            QLabel {
+                color: #CDD6F4;
+                font-size: 13px;
+            }
+            QLabel#dialogTitle {
                 color: #FFFFFF;
+                font-size: 18px;
+                font-weight: bold;
+            }
+            QLabel#readonlyValue {
+                color: #A6ADC8;
+                padding: 4px 0;
+            }
+            QLabel#errorLabel {
+                color: #F38BA8;
+                font-size: 12px;
+            }
+            QLineEdit {
+                background-color: #11111B;
+                color: #CDD6F4;
+                border: 1px solid #313244;
+                border-radius: 8px;
+                padding: 7px 10px;
+                font-size: 13px;
+            }
+            QLineEdit:focus {
+                border: 1px solid #89B4FA;
+            }
+            QPushButton#primaryBtn {
+                background-color: #89B4FA;
+                color: #11111B;
+                border: none;
+                border-radius: 8px;
+                font-size: 13px;
+                font-weight: bold;
+            }
+            QPushButton#primaryBtn:hover {
+                background-color: #B4BEFE;
+            }
+            QPushButton#secondaryBtn {
+                background-color: #313244;
+                color: #CDD6F4;
                 border: none;
                 border-radius: 6px;
-                padding: 6px 16px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background-color: {p["accent_hover"]};
-            }}
+                padding: 5px 12px;
+                font-size: 12px;
+            }
+            QPushButton#secondaryBtn:hover {
+                background-color: #45475A;
+            }
+            QPushButton#ghostBtn {
+                background-color: transparent;
+                color: #A6ADC8;
+                border: 1px solid #313244;
+                border-radius: 6px;
+                padding: 5px 12px;
+                font-size: 12px;
+            }
+            QPushButton#ghostBtn:hover {
+                color: #CDD6F4;
+                border-color: #45475A;
+            }
             """
         )
 
-    def _init_ui(self, current_name: str, current_avatar: str) -> None:
-        root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(18, 16, 18, 16)
-        root_layout.setSpacing(14)
+    def _on_nickname_changed(self, text: str) -> None:
+        self.avatar_widget.set_nickname(text)
+        if self.error_label.isVisible():
+            self.error_label.hide()
 
-        self._title_label = QLabel("個人設定")
-        root_layout.addWidget(self._title_label)
-
-        form_layout = QFormLayout()
-        form_layout.setSpacing(10)
-
-        self._name_input = QLineEdit(current_name)
-        self._name_input.setPlaceholderText("輸入顯示暱稱")
-        self._name_input.setMaxLength(32)
-        form_layout.addRow("顯示暱稱：", self._name_input)
-
-        avatar_row = QHBoxLayout()
-        avatar_row.setSpacing(6)
-
-        self._avatar_input = QLineEdit(current_avatar)
-        self._avatar_input.setPlaceholderText("留空則使用預設頭像（assets/default_avatar.png）")
-        avatar_row.addWidget(self._avatar_input)
-
-        browse_btn = QPushButton("選擇圖片")
-        browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        browse_btn.clicked.connect(self._browse_avatar)
-        avatar_row.addWidget(browse_btn)
-
-        form_layout.addRow("頭像圖檔：", avatar_row)
-        root_layout.addLayout(form_layout)
-
-        self._hint_label = QLabel(
-            "提示：暱稱留空時會保留原本名稱；頭像支援 PNG、JPG、JPEG、WEBP。"
-        )
-        self._hint_label.setWordWrap(True)
-        root_layout.addWidget(self._hint_label)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch(1)
-
-        cancel_btn = QPushButton("取消")
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-
-        self._save_btn = QPushButton("儲存")
-        self._save_btn.setDefault(True)
-        self._save_btn.clicked.connect(self.accept)
-        btn_row.addWidget(self._save_btn)
-
-        root_layout.addLayout(btn_row)
-
-    def _browse_avatar(self) -> None:
-        start_dir = ""
-        current_path = self._avatar_input.text().strip()
-        if current_path:
-            p = Path(current_path)
-            start_dir = str(p.parent if p.parent.exists() else "")
-
-        file_path, _ = QFileDialog.getOpenFileName(
+    def _on_choose_avatar(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
             self,
-            "選擇頭像圖片",
-            start_dir,
-            "圖片檔案 (*.png *.jpg *.jpeg *.webp);;所有檔案 (*.*)",
+            "選擇個人頭像",
+            "",
+            "圖片檔案 (*.png *.jpg *.jpeg *.webp *.bmp)",
         )
-        if file_path:
-            self._avatar_input.setText(file_path)
+        if path and self.avatar_widget.set_image(path):
+            self._avatar_path = path
+
+    def _on_reset_avatar(self) -> None:
+        self._avatar_path = None
+        if DEFAULT_AVATAR_PATH.is_file():
+            self.avatar_widget.set_image(str(DEFAULT_AVATAR_PATH))
+        else:
+            self.avatar_widget.set_image(None)
+
+    def _on_save(self) -> None:
+        nickname = self.nickname_input.text().strip()
+        if not nickname:
+            self.error_label.setText("暱稱不能為空白")
+            self.error_label.show()
+            self.nickname_input.setFocus()
+            return
+
+        self._config["nickname"] = nickname
+        self._config["avatar_path"] = self._avatar_path
+        self.accept()
+
+    def get_updated_config(self) -> dict:
+        """供成員 B 的 MainWindow 取得更新後的設定字典。"""
+        return dict(self._config)
 
     def get_settings(self) -> tuple[str, str]:
-        name = self._name_input.text().strip()
-        avatar = self._avatar_input.text().strip()
-        return name, avatar
+        """相容成員 C 的 ChatView 呼叫介面：(nickname, avatar_path)。"""
+        return (
+            self._config.get("nickname", ""),
+            self._config.get("avatar_path") or "",
+        )
