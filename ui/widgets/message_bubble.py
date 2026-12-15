@@ -222,21 +222,21 @@ class MessageBubble(QWidget):
 
     def _measure_bubble_size(self, formatted: str) -> tuple[int, int]:
         self._bubble_label.ensurePolished()
-        font = self._bubble_label.font()
-        font.setPixelSize(14)
-        fm = QFontMetrics(font)
+        fm = self._bubble_label.fontMetrics()
 
         max_bubble_w = 520
-        horiz_padding = 32
-        max_inner_w = max_bubble_w - horiz_padding
+        # 左右 padding (14*2=28) + border (2) + 防誤差安全緩衝 (10) = 40
+        horiz_padding = 40
 
         max_line_px = 0
         for raw_line in (formatted.splitlines() or [""]):
             if raw_line:
-                max_line_px = max(max_line_px, fm.horizontalAdvance(raw_line))
+                # 使用 boundingRect().width() 與 horizontalAdvance 取較大值，精準涵蓋斜體/特殊符號寬度
+                w1 = fm.horizontalAdvance(raw_line)
+                w2 = fm.boundingRect(raw_line).width()
+                max_line_px = max(max_line_px, w1, w2)
 
-        bubble_w = min(max_bubble_w, max(46, max_line_px + horiz_padding))
-        # 直接由 QLabel 依實際寬度與自動換行規則計算精準高度，徹底杜絕底部裁切
+        bubble_w = min(max_bubble_w, max(48, max_line_px + horiz_padding))
         actual_h = self._bubble_label.heightForWidth(bubble_w)
         bubble_h = max(42, actual_h + 4)
         return bubble_w, bubble_h
